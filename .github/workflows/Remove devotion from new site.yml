@@ -1,0 +1,36 @@
+name: Remove devotion from new site
+
+# Takes ONE devotion off the new site (text, picture and audio). It does not touch WordPress.
+# To redo a devotion: run this, fix the .txt file, then run "Publish Chapter Study Pictures" again.
+# (Running Publish again also replaces the devotion on the new site, so removing first is optional.)
+
+on:
+  workflow_dispatch:
+    inputs:
+      book:
+        description: "Book folder name, same as when publishing (e.g., John, 1_John)"
+        required: true
+        type: string
+      chapter:
+        description: "Chapter number"
+        required: true
+        type: string
+
+jobs:
+  remove:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Remove from the new site
+        env:
+          NODE_SITE_HOST: ${{ vars.NODE_SITE_HOST }}
+          NODE_SITE_SSH_KEY: ${{ secrets.NODE_SITE_SSH_KEY }}
+        run: |
+          BOOK="${{ github.event.inputs.book }}"
+          CHAPTER="${{ github.event.inputs.chapter }}"
+          BOOK="${BOOK//\\//}"
+          BOOK_NAME=$(basename "$BOOK")
+          BASENAME="${BOOK_NAME}_SG_Chapter_${CHAPTER}"
+          export SLUG=$(echo "$BASENAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g' | sed 's/-\+/-/g;s/^-//;s/-$//')
+          echo "Removing: $SLUG"
+          node scripts/node-site-publish.js remove

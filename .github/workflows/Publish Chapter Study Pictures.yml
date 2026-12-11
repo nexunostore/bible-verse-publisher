@@ -94,6 +94,9 @@ jobs:
             RAW_CATEGORIES=$(sed -n '2p' "$FILE" | sed 's/categories://I')
           fi
 
+          # (new-site step reads this; harmless for WordPress)
+          printf '%s' "$RAW_CATEGORIES" > categories.txt
+
           TAKEAWAYS=$(extract_field "KEY_TAKEAWAYS" "$FILE")
           FAQ=$(extract_field "FAQ" "$FILE")
           SUMMARY=$(extract_field "SUMMARY" "$FILE")
@@ -365,3 +368,19 @@ jobs:
             -H "Content-Type: application/json" \
             -d @post.json \
             "${WP_URL}/wp-json/wp/v2/posts"
+
+      # ==================================================================
+      # NEW SITE (added). Runs after WordPress, never blocks it.
+      # Turn it on/off with the GitHub repository variable NODE_SITE_ENABLED = true / false.
+      # It needs: variable NODE_SITE_HOST, secrets NODE_SITE_SSH_KEY and OPENAI_API_KEY.
+      # If this step fails, WordPress is already published and unaffected.
+      # ==================================================================
+      - name: Publish to the new site (with audio)
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && vars.NODE_SITE_ENABLED == 'true' }}
+        continue-on-error: true
+        env:
+          FILE: ${{ steps.path.outputs.file }}
+          NODE_SITE_HOST: ${{ vars.NODE_SITE_HOST }}
+          NODE_SITE_SSH_KEY: ${{ secrets.NODE_SITE_SSH_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: node scripts/node-site-publish.js publish
