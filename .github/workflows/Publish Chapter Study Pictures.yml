@@ -34,6 +34,9 @@ jobs:
       WP_URL: "https://scripturelearning.org"
       WP_USERNAME: ${{ secrets.WP_APP_USERNAME }}
       WP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+      # WordPress publishing is OFF unless the repository variable WP_ENABLED is "true".
+      # (scripturelearning.org now points at the new site, so the WordPress calls below would fail.)
+      WP_ENABLED: ${{ vars.WP_ENABLED }}
       # Shared curl hardening for all WordPress calls.
       CURL_OPTS: "--connect-timeout 15 --max-time 60 --retry 3 --retry-delay 5 --fail-with-body"
 
@@ -113,8 +116,9 @@ jobs:
           # -----------------------------
           # CATEGORY RESOLUTION (by name, create if missing)
           # -----------------------------
-          IFS=',' read -ra CAT_ARRAY <<< "$RAW_CATEGORIES"
           FINAL_CATEGORIES=""
+          if [ "$WP_ENABLED" = "true" ]; then
+          IFS=',' read -ra CAT_ARRAY <<< "$RAW_CATEGORIES"
 
           for CAT in "${CAT_ARRAY[@]}"; do
             CAT=$(echo "$CAT" | xargs)
@@ -157,6 +161,9 @@ jobs:
 
           FINAL_CATEGORIES=$(echo "$FINAL_CATEGORIES" | sed 's/^,//')
           echo "Final categories: $FINAL_CATEGORIES"
+          else
+            echo "WordPress is off: skipping the WordPress categories."
+          fi
 
           # =========================================================
           # FEATURED IMAGE
@@ -170,7 +177,7 @@ jobs:
             if [ -f "$CANDIDATE" ]; then IMG="$CANDIDATE"; break; fi
           done
 
-          if [ -n "$IMG" ]; then
+          if [ -n "$IMG" ] && [ "$WP_ENABLED" = "true" ]; then
             echo "Uploading featured image: $IMG"
             case "$IMG" in
               *.png)  CT="image/png" ;;
@@ -201,7 +208,7 @@ jobs:
               MEDIA_ID=""
             fi
           else
-            echo "No featured image found next to $FILE — publishing without one."
+            echo "Skipping the WordPress image upload (WordPress is off, or there is no image). The new site still gets the picture if one exists."
           fi
 
           # =========================================================
@@ -361,6 +368,7 @@ jobs:
           echo "post.json built for: $TITLE  (slug: $SLUG, featured_media: $FEATURED_ARG)"
 
       - name: Publish
+        if: ${{ vars.WP_ENABLED == 'true' }}
         run: |
           curl -X POST \
             --connect-timeout 15 --max-time 90 --retry 3 --retry-delay 5 --fail-with-body \
@@ -370,14 +378,14 @@ jobs:
             "${WP_URL}/wp-json/wp/v2/posts"
 
       # ==================================================================
-      # NEW SITE (added). Runs after WordPress, never blocks it.
+      # NEW SITE (added). Runs after WordPress (if WordPress is on).
       # Turn it on/off with the GitHub repository variable NODE_SITE_ENABLED = true / false.
       # It needs: variable NODE_SITE_HOST, secrets NODE_SITE_SSH_KEY and OPENAI_API_KEY.
       # If this step fails, WordPress is already published and unaffected.
       # ==================================================================
       - name: Publish to the new site (with audio)
         if: ${{ !cancelled() && steps.prep.outcome == 'success' && vars.NODE_SITE_ENABLED == 'true' }}
-        continue-on-error: true
+        continue-on-error: ${{ vars.WP_ENABLED == 'true' }}
         env:
           FILE: ${{ steps.path.outputs.file }}
           NODE_SITE_HOST: ${{ vars.NODE_SITE_HOST }}
