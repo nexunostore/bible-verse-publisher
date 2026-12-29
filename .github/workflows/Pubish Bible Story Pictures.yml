@@ -10,6 +10,10 @@ name: Pubish Bible Story Pictures
 #     the same script "Publish Chapter Study Pictures" uses.
 #   * Stories already on the site are skipped. To replace one after fixing its
 #     text, tick "Replace stories already on the site" when you run this.
+#   * Tick "Book Review" when the stories in Bible_Stories are reviews of a
+#     complete Bible book. New ones are published with the "Book Review"
+#     category. Ones already on the site just get the category added: same
+#     date, same text, same audio.
 #   * If a story cannot be published, the run ends in red.
 #
 # Needs: variables NODE_SITE_ENABLED and NODE_SITE_HOST,
@@ -20,6 +24,11 @@ name: Pubish Bible Story Pictures
 on:
   workflow_dispatch:
     inputs:
+      book_review:
+        description: "Book Review: label the stories in Bible_Stories as complete book reviews"
+        required: false
+        default: false
+        type: boolean
       replace:
         description: "Replace stories already on the site (makes their audio again)"
         required: false
@@ -43,6 +52,7 @@ jobs:
 
       - name: Publish Bible Stories to the new site
         env:
+          BOOK_REVIEW: ${{ inputs.book_review }}
           REPLACE: ${{ inputs.replace }}
           NODE_SITE_ENABLED: ${{ vars.NODE_SITE_ENABLED }}
           NODE_SITE_HOST: ${{ vars.NODE_SITE_HOST }}
@@ -75,13 +85,31 @@ jobs:
               | sed -e ':a' -e '/^\n*$/{$d;N;ba}'
           }
 
+          # Adds "Book Review" to the categories line of a story already on the
+          # site. Nothing else in the story changes.
+          add_label() {
+            ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
+              "ubuntu@${NODE_SITE_HOST}" "bash -s -- /var/www/scripture/data/devotions/$1.txt" <<'REMOTE'
+          set -e
+          HEADER=$(sed '/^---$/q' "$1")
+          if printf '%s\n' "$HEADER" | grep -qi '^categories:.*book review'; then
+            echo "Already labelled Book Review"
+          elif printf '%s\n' "$HEADER" | grep -q '^categories:'; then
+            sed -i -e '1,/^---$/s/^categories: *\(.*\)$/categories: Book Review | \1/' -e '1,/^---$/s/^\(categories: Book Review\) | *$/\1/' "$1"
+            echo "Added the Book Review label"
+          else
+            echo "No categories line found" >&2; exit 3
+          fi
+          REMOTE
+          }
+
           # Exit code: 0 = already on the site, 1 = not there, other = connection problem
           on_site() {
             ssh -n -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
               "ubuntu@${NODE_SITE_HOST}" "test -f /var/www/scripture/data/devotions/$1.txt"
           }
 
-          PUBLISHED=0; SKIPPED=0; FAILED=0
+          PUBLISHED=0; SKIPPED=0; LABELLED=0; FAILED=0
 
           echo "Scanning Bible_Stories..."
           mapfile -d '' FILES < <(find Bible_Stories -type f -name "*.txt" -print0 | sort -z)
@@ -116,6 +144,10 @@ jobs:
               RAW_CATEGORIES=$(sed -n '2p' "$SRC" | sed 's/categories://I')
             fi
 
+            if [ "$BOOK_REVIEW" = "true" ] && ! printf '%s' "$RAW_CATEGORIES" | grep -qi 'book review'; then
+              RAW_CATEGORIES="Book Review,$RAW_CATEGORIES"
+            fi
+
             TAKEAWAYS=$(extract_field "KEY_TAKEAWAYS" "$SRC")
             FAQ=$(extract_field "FAQ" "$SRC")
             SUMMARY=$(extract_field "SUMMARY" "$SRC")
@@ -141,8 +173,17 @@ jobs:
             if [ "$REPLACE" != "true" ]; then
               RC=0; on_site "$SLUG" || RC=$?
               if [ "$RC" -eq 0 ]; then
-                echo "Already on the site → skipping"
-                SKIPPED=$((SKIPPED+1)); continue
+                if [ "$BOOK_REVIEW" = "true" ]; then
+                  echo "Already on the site → checking the Book Review label only"
+                  if add_label "$SLUG"; then LABELLED=$((LABELLED+1)); else
+                    echo "::error::Could not add the Book Review label to: $SLUG"
+                    FAILED=$((FAILED+1))
+                  fi
+                else
+                  echo "Already on the site → skipping"
+                  SKIPPED=$((SKIPPED+1))
+                fi
+                continue
               elif [ "$RC" -ne 1 ]; then
                 echo "::error::Could not connect to the site's server (ssh code $RC)."
                 exit 1
@@ -259,5 +300,5 @@ jobs:
           done
 
           echo "--------------------------------------"
-          echo "Published: $PUBLISHED   Skipped: $SKIPPED   Failed: $FAILED"
+          echo "Published: $PUBLISHED   Skipped: $SKIPPED   Label checked: $LABELLED   Failed: $FAILED"
           [ "$FAILED" -eq 0 ]
