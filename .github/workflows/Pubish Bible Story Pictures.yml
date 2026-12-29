@@ -10,10 +10,10 @@ name: Pubish Bible Story Pictures
 #     the same script "Publish Chapter Study Pictures" uses.
 #   * Stories already on the site are skipped. To replace one after fixing its
 #     text, tick "Replace stories already on the site" when you run this.
-#   * Tick "Book Review" when the stories in Bible_Stories are reviews of a
-#     complete Bible book. New ones are published with the "Book Review"
-#     category. Ones already on the site just get the category added: same
-#     date, same text, same audio.
+#   * Book review? Keep only that ONE story in Bible_Stories and type the book
+#     name when you run this, e.g. Ruth. It is labelled "Ruth Book Review".
+#     If the story is already on the site only the label is added: same date,
+#     same text, same audio. Leave the box empty for ordinary stories.
 #   * If a story cannot be published, the run ends in red.
 #
 # Needs: variables NODE_SITE_ENABLED and NODE_SITE_HOST,
@@ -24,11 +24,11 @@ name: Pubish Bible Story Pictures
 on:
   workflow_dispatch:
     inputs:
-      book_review:
-        description: "Book Review: label the stories in Bible_Stories as complete book reviews"
+      review_book:
+        description: "Book review? Type the book name (e.g. The Gospel of John, Ruth, Psalms). Otherwise leave empty."
         required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
       replace:
         description: "Replace stories already on the site (makes their audio again)"
         required: false
@@ -52,7 +52,7 @@ jobs:
 
       - name: Publish Bible Stories to the new site
         env:
-          BOOK_REVIEW: ${{ inputs.book_review }}
+          REVIEW_BOOK: ${{ inputs.review_book }}
           REPLACE: ${{ inputs.replace }}
           NODE_SITE_ENABLED: ${{ vars.NODE_SITE_ENABLED }}
           NODE_SITE_HOST: ${{ vars.NODE_SITE_HOST }}
@@ -85,21 +85,27 @@ jobs:
               | sed -e ':a' -e '/^\n*$/{$d;N;ba}'
           }
 
-          # Adds "Book Review" to the categories line of a story already on the
-          # site. Nothing else in the story changes.
+          # Puts the review label first on the categories line of a story already
+          # on the site (replacing an older review label). Nothing else changes.
           add_label() {
             ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
-              "ubuntu@${NODE_SITE_HOST}" "bash -s -- /var/www/scripture/data/devotions/$1.txt" <<'REMOTE'
+              "ubuntu@${NODE_SITE_HOST}" "bash -s -- /var/www/scripture/data/devotions/$1.txt $(printf '%q' "$LABEL")" <<'REMOTE'
           set -e
-          HEADER=$(sed '/^---$/q' "$1")
-          if printf '%s\n' "$HEADER" | grep -qi '^categories:.*book review'; then
-            echo "Already labelled Book Review"
-          elif printf '%s\n' "$HEADER" | grep -q '^categories:'; then
-            sed -i -e '1,/^---$/s/^categories: *\(.*\)$/categories: Book Review | \1/' -e '1,/^---$/s/^\(categories: Book Review\) | *$/\1/' "$1"
-            echo "Added the Book Review label"
-          else
-            echo "No categories line found" >&2; exit 3
-          fi
+          TMP="$1.tmp"
+          cp -p "$1" "$TMP"
+          LABEL="$2" awk '
+            /^---$/ { body=1 }
+            !body && !done && /^categories:/ {
+              line=$0; sub(/^categories:[ ]*/, "", line)
+              out="categories: " ENVIRON["LABEL"]
+              n=split(line, c, /[ ]*[|][ ]*/)
+              for (i=1; i<=n; i++) if (c[i] != "" && tolower(c[i]) !~ /book review$/) out=out " | " c[i]
+              print out; done=1; next
+            }
+            { print }
+            END { if (!done) exit 3 }
+          ' "$1" > "$TMP"
+          mv "$TMP" "$1"
           REMOTE
           }
 
@@ -114,6 +120,18 @@ jobs:
           echo "Scanning Bible_Stories..."
           mapfile -d '' FILES < <(find Bible_Stories -type f -name "*.txt" -print0 | sort -z)
           [ "${#FILES[@]}" -eq 0 ] && echo "No .txt files in Bible_Stories."
+
+          # "Ruth" → "Ruth Book Review" (commas and | would split the label)
+          REVIEW_BOOK=$(printf '%s' "$REVIEW_BOOK" | tr ',|' '  ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//; s/ ?(book )?review$//I')
+          LABEL=""
+          if [ -n "$REVIEW_BOOK" ]; then
+            LABEL="$REVIEW_BOOK Book Review"
+            if [ "${#FILES[@]}" -ne 1 ]; then
+              echo "::error::You typed a book name, so Bible_Stories must hold exactly one story. It holds ${#FILES[@]}. Nothing was published."
+              exit 1
+            fi
+            echo "Label: $LABEL"
+          fi
 
           for file in "${FILES[@]}"; do
             echo "--------------------------------------"
@@ -144,9 +162,7 @@ jobs:
               RAW_CATEGORIES=$(sed -n '2p' "$SRC" | sed 's/categories://I')
             fi
 
-            if [ "$BOOK_REVIEW" = "true" ] && ! printf '%s' "$RAW_CATEGORIES" | grep -qi 'book review'; then
-              RAW_CATEGORIES="Book Review,$RAW_CATEGORIES"
-            fi
+            [ -n "$LABEL" ] && RAW_CATEGORIES="$LABEL,$RAW_CATEGORIES"
 
             TAKEAWAYS=$(extract_field "KEY_TAKEAWAYS" "$SRC")
             FAQ=$(extract_field "FAQ" "$SRC")
@@ -173,10 +189,10 @@ jobs:
             if [ "$REPLACE" != "true" ]; then
               RC=0; on_site "$SLUG" || RC=$?
               if [ "$RC" -eq 0 ]; then
-                if [ "$BOOK_REVIEW" = "true" ]; then
-                  echo "Already on the site → checking the Book Review label only"
-                  if add_label "$SLUG"; then LABELLED=$((LABELLED+1)); else
-                    echo "::error::Could not add the Book Review label to: $SLUG"
+                if [ -n "$LABEL" ]; then
+                  echo "Already on the site → setting the label only"
+                  if add_label "$SLUG"; then echo "Labelled: $LABEL"; LABELLED=$((LABELLED+1)); else
+                    echo "::error::Could not add the label to: $SLUG"
                     FAILED=$((FAILED+1))
                   fi
                 else
@@ -300,5 +316,5 @@ jobs:
           done
 
           echo "--------------------------------------"
-          echo "Published: $PUBLISHED   Skipped: $SKIPPED   Label checked: $LABELLED   Failed: $FAILED"
+          echo "Published: $PUBLISHED   Skipped: $SKIPPED   Labelled: $LABELLED   Failed: $FAILED"
           [ "$FAILED" -eq 0 ]
