@@ -1,0 +1,56 @@
+name: Post to Social Media
+
+# ==========================================================================
+# Posts new devotions, stories and questions to Bluesky and Telegram.
+# (Pinterest reads the site's feed by itself, so it is not here.)
+#
+# Runs:
+#   * right after "Publish Chapter Study Pictures" or "Pubish Bible Story
+#     Pictures" finishes. The names below must match those workflows exactly.
+#   * every 3 hours, which picks up questions you synced from your PC
+#   * whenever you press "Run workflow"
+#
+# Needs secrets: BLUESKY_HANDLE, BLUESKY_APP_PASSWORD,
+#                TELEGRAM_BOT_TOKEN, TELEGRAM_CHANNEL
+# ==========================================================================
+
+on:
+  workflow_run:
+    workflows: ["Publish Chapter Study Pictures", "Pubish Bible Story Pictures"]
+    types: [completed]
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Test only: check the connections and show what would be posted"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write   # to remember what was posted, on the separate "social-state" branch
+
+concurrency:
+  group: social-posts
+  cancel-in-progress: false
+
+jobs:
+  post:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Get the posting script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: Post what is new
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          GITHUB_TOKEN: ${{ github.token }}
+          BLUESKY_HANDLE: ${{ secrets.BLUESKY_HANDLE }}
+          BLUESKY_APP_PASSWORD: ${{ secrets.BLUESKY_APP_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
+        run: node scripts/social-post.js
