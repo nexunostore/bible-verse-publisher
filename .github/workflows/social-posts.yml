@@ -1,4 +1,5 @@
 name: Post to Social Media
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'TEST ONLY (nothing posted)' || 'Post to Social Media' }}
 
 # ==========================================================================
 # Posts new devotions, stories and questions to Bluesky and Telegram.
@@ -25,7 +26,7 @@ on:
       dry_run:
         description: "Test only: check the connections and show what would be posted"
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:

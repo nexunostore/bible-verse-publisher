@@ -17,7 +17,20 @@ const TAGS = { devotion: ['Bible', 'Devotional'], question: ['Bible', 'BibleStud
 const secrets = [env('BLUESKY_APP_PASSWORD'), env('TELEGRAM_BOT_TOKEN')].filter(Boolean);
 const safe = (s) => secrets.reduce((t, x) => t.split(x).join('***'), String(s));
 const log = (s) => console.log(safe(s)), problem = (s) => console.log('::error::' + safe(s).replace(/\r?\n/g, ' '));
-const go = (url, o = {}) => fetch(url, { signal: AbortSignal.timeout(60000), ...o });
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const RETRY = (env('RETRY_MS') || '5000,15000,30000').split(',').map(Number);      // how long to wait before each new try
+// Errors that mean the connection was never made, so nothing can have been posted and trying again is always safe.
+const NEVER_SENT = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT'];
+async function go(url, o = {}) {
+  for (let n = 0; ; n++) {
+    try { return await fetch(url, { signal: AbortSignal.timeout(60000), ...o }); } catch (e) {
+      const c = e.cause || {}, codes = [c.code, ...(c.errors || []).map((x) => x.code)].filter(Boolean), why = codes[0] || c.message || e.name;
+      const safeAgain = !o.method || o.method === 'GET' || (codes.length > 0 && codes.every((x) => NEVER_SENT.includes(x)));
+      if (safeAgain && n < RETRY.length) { log('  Connection problem (' + why + '), trying again...'); await wait(RETRY[n]); continue; }
+      const err = new Error('the connection failed (' + why + ')'); err.network = true; throw err;
+    }
+  }
+}
 
 const seg = new Intl.Segmenter('en', { granularity: 'grapheme' }), len = (s) => [...seg.segment(s)].length;
 function clip(s, n) {
@@ -123,7 +136,19 @@ function telegram() {
     if (!j.ok) { const e = new Error('Telegram answered ' + r.status + ' ' + (j.description || '') + (r.status === 401 || r.status === 404 ? ' (check TELEGRAM_BOT_TOKEN)' : /chat not found/i.test(j.description || '') ? ' (check TELEGRAM_CHANNEL)' : '')); e.refused = r.status === 400; throw e; }
     return j.result;
   };
+  // Was it posted after all? Looks at the channel's public page, so a lost reply never leads to a second copy.
+  const arrived = async (p) => { const r = await go(env('TELEGRAM_WEB', 'https://t.me') + '/s/' + chat.replace(/^@/, '') + '?t=' + Date.now()); if (!r.ok) throw new Error('could not check the channel'); const t = await r.text(); return t.includes(p.url + '"') ? 'seen' : t.includes('tgme_channel_info') ? '' : 'unknown'; };
   return { key: 'telegram', name: 'Telegram', check: () => call('getChat', {}), async post(p) {
+    for (let n = 0; ; n++) {
+      try { return await this.send(p); } catch (e) {
+        if (!e.network || n >= RETRY.length) throw e;
+        log('  Telegram: ' + e.message + '. Checking the channel before trying again...'); await wait(RETRY[n]);
+        const seen = await arrived(p).catch(() => 'unknown');
+        if (seen === 'seen') return 'found in channel';
+        if (seen) throw e;                                          // cannot tell: leave it for the next run
+      }
+    }
+  }, async send(p) {
     const label = p.kind === 'question' ? 'Read the answer' : 'Read the devotion';
     const text = '<b>' + h(clip(p.title, 250)) + '</b>' + (p.summary ? '\n\n' + h(clip(p.summary, 600)) : '') + '\n\n<a href="' + h(p.url).replace(/"/g, '&quot;') + '">' + label + '</a>';
     const pic = await picture(p.image);
@@ -163,5 +188,6 @@ function telegram() {
     } catch (e) { failed++; problem(name + ': ' + e.message); }
   }
   if (!active) { problem('No service is set up. Add the Bluesky and Telegram secrets in GitHub.'); failed++; }
+  if (DRY) console.log('::notice::TEST RUN: nothing was posted. Run it again with the test option off to post.');
   if (failed) process.exitCode = 1;
 })().catch((e) => { problem(e.message); process.exitCode = 1; });

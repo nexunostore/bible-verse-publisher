@@ -43,14 +43,14 @@ VS Code > GitHub workflow                 Local site > Publish > sync
 
 Pinterest usually picks up new pages within 24 hours.
 
-**The 3-hour check** runs at 23 minutes past the hour. In Toronto that is about 1:23, 4:23, 7:23 and 10:23, day and night, and one hour later in summer. GitHub can start it late.
+**The 3-hour check** runs at 23 minutes past the hour. In Toronto that is about 1:23, 4:23, 7:23 and 10:23, day and night, and one hour later in summer. GitHub often starts it late or skips some, so a question can wait several hours. Run it by hand to post sooner.
 
 **Running it by hand** (GitHub > Actions > Post to Social Media, or the workflow list in VS Code):
 
 | Test option (`dry_run`) | Result |
 |---|---|
-| On / `true` (the default) | Checks the connections and lists what would be posted. Posts nothing. |
-| Off / `false` | Posts for real. |
+| On / `true` | Checks the connections and lists what would be posted. **Posts nothing**, but still ends green. Shown in the run list as "TEST ONLY (nothing posted)". |
+| Off / `false` (the default since January 1, 2027) | Posts for real. |
 
 ### Rules it follows
 - Each page is posted **once** per service. Editing, replacing or relabelling it does not post it again.
@@ -175,6 +175,7 @@ Telegram: connected. 0 new.
 | `Bluesky answered 401` | Wrong handle or app password. Make a new app password and update the secret. Also check the `_atproto` record in Cloudflare. |
 | `Telegram answered 401` or `404` | Wrong or revoked bot token. |
 | `chat not found` | `TELEGRAM_CHANNEL` is wrong. This happened during setup, and saving `scripture_learning` again fixed it. |
+| `fetch failed` or `the connection failed` | A network hiccup between GitHub and the service. The script retries by itself (since January 1, 2027). If it still fails, run it again with the test option off: only what is missing gets posted. |
 | Telegram answers `403`, or mentions rights or administrators | The bot is no longer an administrator, or **Post Messages** is off. |
 | `not set up yet (its two secrets are missing)` | One or both of that service's secrets are missing or misspelled. |
 | `GitHub answered 403` | The workflow can't save its list. Check that `social-posts.yml` still has `contents: write`. |
