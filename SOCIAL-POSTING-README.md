@@ -225,3 +225,21 @@ Give them:
 3. A screenshot of the problem.
 
 **Never send** the bot token, the app password, the website's `.env` file or the server's SSH key. Nobody needs them to diagnose a problem.
+
+---
+
+## 11. TikTok slides (made by hand, on the PC only)
+
+TikTok is **not** automatic. The local site makes the slides, and they are uploaded by hand.
+
+1. On the PC, open http://localhost:3000/tiktok and pick a question.
+2. Check the words, press **Preview**, then **Save slides**.
+3. Upload the numbered pictures to TikTok as a photo post, in order.
+4. Copy the **Title** (90 characters at most) and **Description** (4,000 at most) into the matching boxes on TikTok.
+
+- Slides are saved in `D:\Node Site\scripture-archive\tiktok-slides`, outside the website folder, so they are not synced.
+- The code is `tools/tiktok.js`, loaded by `tools/feeds.js`. On the live site these pages answer "not found".
+- Main points come from the question's "Key lessons" section. Verses come from the site's own Bible text.
+- **Suggest catchy titles** is optional and uses the OpenAI key in `.env`. Everything else is free.
+- The last slide always points to scripturelearning.org.
+- Why not automatic: TikTok only lets approved apps post publicly, and does not accept in-house tools that upload to your own account.
